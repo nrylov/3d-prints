@@ -55,8 +55,8 @@ class Params:
     # --- joints / printing ------------------------------------------------
     clr: float = 0.30            # per-side print clearance for PETG slip fits
     t: float = 14.0              # upright thickness (along the spool axis)
-    leg_w: float = 28.0          # leg width
-    bar_h: float = 20.0          # top/bottom bar height
+    leg_w: float = 24.0          # leg width
+    bar_h: float = 14.0          # top/bottom bar height
     rail_bw: float = 22.0        # rail body width
     rail_bh: float = 24.0        # rail body height
     tenon_w: float = 16.0        # rail tenon width
@@ -65,9 +65,9 @@ class Params:
     peg_w: float = 16.0          # peg width (x)
     peg_t: float = 8.0           # peg thickness (y)
     rail_z: float = 40.0         # tenon centre height above upright bottom
-    foot_len: float = 84.0       # foot length along the spool axis
-    foot_w: float = 46.0         # foot width
-    foot_h: float = 8.0
+    foot_len: float = 70.0       # foot length along the spool axis
+    foot_w: float = 40.0         # foot width
+    foot_h: float = 6.0
 
     # derived ---------------------------------------------------------------
     @property
@@ -135,6 +135,9 @@ def rail(p: Params = Params()) -> Part:
         d = p.pocket_depth - 0.2  # stops 0.2 short of the pocket floor
         tenon = Pos(0, side * (L / 2 + d / 2), 0) * Box(p.tenon_w, d, p.tenon_h)
         body = body + tenon
+    # hollow channel in the underside (rail is printed upside-down, so no overhang)
+    chan_len = L - 2 * 6.0  # 6 mm solid at each end, at the tenon root
+    body = body - Pos(0, 0, -p.rail_bh / 2 + (p.rail_bh - 7.0) / 2 - 0.01) * Box(p.rail_bw - 8.0, chan_len, p.rail_bh - 7.0 + 0.02)
     # round the top edges that touch the spool
     top = body.faces().sort_by(Axis.Z)[-1]
     body = chamfer(top.edges().filter_by(Axis.Y), 2.0)
@@ -191,7 +194,7 @@ def export_all(out: Path, p: Params = Params()) -> None:
     # print orientation: upright lies flat (Y -> Z); rail lies on its side
     u = Rot(X=90) * upright(p)
     u = Pos(0, 0, -u.bounding_box().min.Z) * u
-    r = Rot(Z=90) * rail(p)  # long axis along X so it lies on the bed
+    r = Rot(Z=90) * (Rot(X=180) * rail(p))  # upside-down so the hollow channel opens upward; long axis along X
     r = Pos(0, 0, -r.bounding_box().min.Z) * r
     f = foot(p)
     for name, part in (("upright", u), ("rail", r), ("foot", f)):
