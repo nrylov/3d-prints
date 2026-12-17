@@ -52,6 +52,10 @@ class Params:
     foot_ext: float = 40.0       # base plate overhang beyond the legs (each side)
     base_plate: float = 6.0
     base_top: float = 14.0       # top of the base's leg blocks
+    slot_w: float = 8.0          # lightening slots through the legs (along y): width (x)
+    slot_len: float = 40.0       # ... length (z)
+    slot_rib: float = 14.0       # ... solid rib left between slots
+    slot_margin: float = 28.0    # ... solid at each end of a leg (pegs, bar, sockets)
 
     # --- derived -------------------------------------------------------------
     @property
@@ -90,6 +94,12 @@ def upright(p: Params = Params()) -> Part:
         leg = Pos(s * p.cx, 0, 0) * Box(p.lw, p.ld, p.h_u, align=MIN)
         body = leg if body is None else body + leg
     body = body + Box(2 * p.contact_x + 0.2, p.ld, p.bh, align=MIN)
+    # lightening slots: through-holes along y (vertical when the part lies flat to print)
+    z = p.slot_margin
+    while z + p.slot_len <= p.h_u - p.slot_margin + 1e-6:
+        for s in (-1, 1):
+            body = body - Pos(s * p.cx, 0, z) * Box(p.slot_w, p.ld + 2, p.slot_len, align=MIN)
+        z += p.slot_len + p.slot_rib
     for s in (-1, 1):
         peg = Pos(s * p.cx, 0, p.h_u) * Box(p.peg_x, p.peg_y, p.peg_h, align=MIN)
         peg = chamfer(peg.faces().sort_by(Axis.Z)[-1].edges(), 1.0)
