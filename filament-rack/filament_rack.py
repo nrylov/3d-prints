@@ -47,8 +47,8 @@ MIN = (Align.CENTER, Align.CENTER, Align.MIN)  # centred in XY, sitting on z=0
 class Params:
     # --- spool (measure yours!) -------------------------------------------
     spool_od: float = 200.0      # flange outer diameter
-    spool_w: float = 68.0        # overall width flange-to-flange
-    side_gap: float = 3.0        # play between spool and each upright
+    spool_w: float = 72.0        # widest standard 1 kg spool (most are 55-70)
+    side_gap: float = 2.0        # play between spool and each upright
     level_gap: float = 6.0       # air between a spool and the one above it
     contact_x: float = 70.0      # half-distance between the two rail contact lines
 
