@@ -7,10 +7,10 @@ import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from build123d import export_stl
-from filament_rack import Params, assemble, upright, rail, foot
+from filament_rack import Params, assemble, upright, frame, base, level_contact_z, part_counts
 
 p = Params()
-cols = int(sys.argv[1]) if len(sys.argv) > 1 else 2
+cols = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 rows = int(sys.argv[2]) if len(sys.argv) > 2 else 2
 out = Path(__file__).parent / "out"; out.mkdir(exist_ok=True)
 
@@ -18,20 +18,15 @@ def mesh(part):
     with tempfile.NamedTemporaryFile(suffix=".stl") as f:
         export_stl(part, f.name); return trimesh.load(f.name)
 
-# (name, colour, mesh)
-items = []
-for part in assemble(cols, rows, p):
-    bb = part.bounding_box(); sz = (bb.size.X, bb.size.Y, bb.size.Z)
-    kind = "foot" if sz[2] < 20 + 1 and sz[1] > 80 else ("rail" if sz[1] > 70 and sz[2] < 30 else "upright")
-    items.append((kind, mesh(part)))
-cols_ = {"upright": "#e8884a", "rail": "#4a90e8", "foot": "#8a8a8a"}
+items = [(k, mesh(part)) for k, part in assemble(cols, rows, p)]
+cols_ = {"upright": "#e8884a", "frame": "#2f6fd0", "base": "#777777"}
 spools = []
 R = p.spool_od / 2
 for c in range(cols):
     for l in range(rows):
         cyl = trimesh.creation.cylinder(radius=R, height=p.spool_w, sections=64)
         cyl.apply_transform(trimesh.transformations.rotation_matrix(np.pi/2, [1,0,0]))
-        zc = l*p.pitch + p.rail_z + p.rail_bh/2 + (R**2 - p.contact_x**2) ** .5
+        zc = level_contact_z(p, l) + (R**2 - p.contact_x**2) ** .5
         cyl.apply_translation([0, (c+.5)*p.cell_pitch, zc]); spools.append(cyl)
 
 # collision check: parts of the rack must not overlap each other, spools must not hit parts
@@ -56,7 +51,7 @@ def pvm(m):
 def scene(views, fname, meshes, size=(1000,1000), spool_op=0.35):
     pl = pv.Plotter(off_screen=True, window_size=size); pl.set_background("white")
     for k, m in meshes:
-        col = {"upright":"#e8884a","rail":"#2f6fd0","foot":"#777777","spool":"#35a85a"}[k]
+        col = {"upright":"#e8884a","frame":"#2f6fd0","base":"#777777","spool":"#35a85a"}[k]
         pl.add_mesh(pvm(m), color=col, smooth_shading=False, opacity=spool_op if k=="spool" else 1, specular=.2)
     allb = np.array([m.bounds for _, m in meshes]); c = (allb[:,0].min(0)+allb[:,1].max(0))/2; r = np.ptp(np.r_[allb[:,0],allb[:,1]],0).max()
     pos, up = views
@@ -67,5 +62,5 @@ rack = items + [("spool", s) for s in spools]
 for n, v in V.items(): scene(v, str(out/f"preview_{n}.png"), rack)
 scene(V["iso"], str(out/"preview_rack_no_spools.png"), items)
 # close-up of one joint: only one level, uprights + rails
-for nm, part in (("upright", upright(p)), ("rail", rail(p)), ("foot", foot(p))):
+for nm, part in (("upright", upright(p)), ("frame", frame(p)), ("base", base(p))):
     scene(((.9,-1,.7),(0,0,1)), str(out/f"preview_part_{nm}.png"), [(nm, mesh(part))], size=(700,700))

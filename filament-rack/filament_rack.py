@@ -1,25 +1,23 @@
-"""Modular, tool-free filament spool rack (build123d).
+"""Modular, tool-free filament spool rack (build123d) - U-upright design.
 
 Three printed parts, no screws or glue:
 
-  Upright  - ladder-shaped side frame. Two legs joined by a top and a bottom
-             bar. Pegs on top of the legs / sockets underneath let uprights
-             stack into columns. Each leg has rail pockets on BOTH faces, so
-             one upright serves the cell on its left and the cell on its right.
-  Rail     - spool support bar. Stepped tenons at both ends seat in the
-             pockets of two neighbouring uprights. Two rails per spool form a
-             V-cradle.
-  Foot     - small base pad with a peg that plugs into the bottom socket of a
-             leg (ground level only; widens the footprint so tall stacks do
-             not tip).
+  Upright  - open-topped U: two legs joined by a bottom bar. A peg on each leg
+             top, a socket under each leg bottom, so uprights stack in columns.
+  Frame    - flat rectangular frame: two long rails (the spool cradle) joined by
+             a tie at each end. Its ends rest on the leg tops, notched around the
+             pegs. The next upright's legs sit on top and clamp it in place.
+             One frame per spool.  Neighbouring frames share a leg: each takes
+             half of the leg top, both notch around the same peg.
+  Base     - short, wide ground-level piece (flat plate with leg-top blocks and
+             pegs) so the lowest spool sits near the floor and the rack has a
+             wide, tip-resistant footprint.
 
-Load path: spool -> rails -> pocket floor in the leg -> leg -> pegs -> down the
-column -> foot -> table. Everything is compression/shear; no part relies on
-friction or glue to carry the spools. The rails tie neighbouring uprights
-together, the pegs tie levels together, so the grid cannot slide apart like a
-house of cards.
+Load path: spool -> frame rails -> leg tops -> legs -> pegs/sockets -> down the
+column -> base -> floor. Everything is compression; the pegs through the frame
+notches lock every level and column together laterally.
 
-Run:  python filament_rack.py   -> writes STL/STEP into ./out and previews.
+Run:  python filament_rack.py   -> writes STL/STEP into ./out
 """
 from __future__ import annotations
 
@@ -27,182 +25,183 @@ from dataclasses import dataclass
 from math import asin, degrees, sqrt
 from pathlib import Path
 
-from build123d import (
-    Align,
-    Axis,
-    Box,
-    Location,
-    Part,
-    Pos,
-    Rot,
-    chamfer,
-    export_step,
-    export_stl,
-)
+from build123d import Align, Axis, Box, Part, Pos, Rot, chamfer, export_step, export_stl
 
 MIN = (Align.CENTER, Align.CENTER, Align.MIN)  # centred in XY, sitting on z=0
 
 
 @dataclass(frozen=True)
 class Params:
-    # --- spool (measure yours!) -------------------------------------------
+    # --- spool ---------------------------------------------------------------
     spool_od: float = 200.0      # flange outer diameter
-    spool_w: float = 72.0        # widest standard 1 kg spool (most are 55-70)
-    side_gap: float = 2.0        # play between spool and each upright
+    spool_w: float = 72.0        # overall width (widest standard 1 kg spool)
+    side_gap: float = 2.0        # play between spool and each upright leg
     level_gap: float = 6.0       # air between a spool and the one above it
-    contact_x: float = 70.0      # half-distance between the two rail contact lines
+    contact_x: float = 55.0      # half-distance between the two rail contact lines
+    floor_gap: float = 3.0       # min air under the lowest spool
 
-    # --- joints / printing ------------------------------------------------
-    clr: float = 0.30            # per-side print clearance for PETG slip fits
-    t: float = 14.0              # upright thickness (along the spool axis)
-    leg_w: float = 24.0          # leg width
-    bar_h: float = 14.0          # top/bottom bar height
-    rail_bw: float = 22.0        # rail body width
-    rail_bh: float = 24.0        # rail body height
-    tenon_w: float = 16.0        # rail tenon width
-    tenon_h: float = 16.0        # rail tenon height
-    peg_h: float = 9.0           # stacking peg height
-    peg_w: float = 16.0          # peg width (x)
-    peg_t: float = 8.0           # peg thickness (y)
-    rail_z: float = 40.0         # tenon centre height above upright bottom
-    foot_len: float = 70.0       # foot length along the spool axis
-    foot_w: float = 40.0         # foot width
-    foot_h: float = 6.0
+    # --- parts -----------------------------------------------------------------
+    clr: float = 0.30            # per-side print clearance (PETG slip fit)
+    lw: float = 16.0             # leg width (x) = rail width
+    ld: float = 20.0             # leg depth along the spool axis (y)
+    bh: float = 14.0             # upright bottom-bar height
+    rt: float = 8.0              # frame thickness
+    peg_x: float = 7.0
+    peg_y: float = 7.0
+    sock_d: float = 8.0          # how far a peg goes into the socket above
+    foot_ext: float = 40.0       # base plate overhang beyond the legs (each side)
+    base_plate: float = 6.0
+    base_top: float = 14.0       # top of the base's leg blocks
 
-    # derived ---------------------------------------------------------------
+    # --- derived -------------------------------------------------------------
     @property
-    def pitch(self) -> float:    # vertical pitch of one level
+    def peg_h(self) -> float:           # peg passes through the frame, then into the socket
+        return self.rt + self.sock_d
+
+    @property
+    def pitch(self) -> float:           # vertical pitch between spool levels
         return self.spool_od + self.level_gap
 
     @property
-    def leg_cx(self) -> float:   # leg centre-line x
-        return self.contact_x + self.rail_bw / 2
+    def h_u(self) -> float:             # upright height without pegs
+        return self.pitch - self.rt
 
     @property
-    def pocket_depth(self) -> float:  # per side; leaves a web in the middle
-        return 5.5
+    def cx(self) -> float:              # leg / rail centre-line x
+        return self.contact_x + self.lw / 2
 
     @property
-    def rail_span(self) -> float:     # distance between upright faces
+    def rail_span(self) -> float:       # clear distance between upright faces
         return self.spool_w + 2 * self.side_gap
 
     @property
-    def cell_pitch(self) -> float:    # upright centre to upright centre
-        return self.rail_span + self.t
+    def cell_pitch(self) -> float:      # upright centre to upright centre
+        return self.rail_span + self.ld
+
+    @property
+    def c0(self) -> float:              # top of the lowest frame (spool contact plane)
+        return self.base_top + self.rt
 
 
 def upright(p: Params = Params()) -> Part:
-    """Ladder side frame in the XZ plane, thickness along Y, z from 0..pitch.
-    Pegs stick out of the top (+peg_h); sockets sink into the bottom."""
-    H, t = p.pitch, p.t
-    parts = []
+    """U in the XZ plane, thickness along Y centred on 0, z from 0..h_u (+pegs)."""
+    body = None
     for s in (-1, 1):
-        parts.append(Pos(s * p.leg_cx, 0, 0) * Box(p.leg_w, t, H, align=MIN))
-    inner = 2 * (p.leg_cx - p.leg_w / 2)
-    for z0 in (0, H - p.bar_h):
-        parts.append(Pos(0, 0, z0) * Box(inner + 0.2, t, p.bar_h, align=MIN))
-    body = parts[0]
-    for q in parts[1:]:
-        body = body + q
-
-    # pegs (top) and sockets (bottom) on each leg
+        leg = Pos(s * p.cx, 0, 0) * Box(p.lw, p.ld, p.h_u, align=MIN)
+        body = leg if body is None else body + leg
+    body = body + Box(2 * p.contact_x + 0.2, p.ld, p.bh, align=MIN)
     for s in (-1, 1):
-        peg = Pos(s * p.leg_cx, 0, H) * Box(p.peg_w, p.peg_t, p.peg_h, align=MIN)
-        peg = chamfer(peg.faces().sort_by(Axis.Z)[-1].edges(), 1.5)
+        peg = Pos(s * p.cx, 0, p.h_u) * Box(p.peg_x, p.peg_y, p.peg_h, align=MIN)
+        peg = chamfer(peg.faces().sort_by(Axis.Z)[-1].edges(), 1.0)
         body = body + peg
-        sock = Pos(s * p.leg_cx, 0, -0.01) * Box(
-            p.peg_w + 2 * p.clr, p.peg_t + 2 * p.clr, p.peg_h + p.clr + 0.01, align=MIN
+        sock = Pos(s * p.cx, 0, -0.01) * Box(
+            p.peg_x + 2 * p.clr, p.peg_y + 2 * p.clr, p.sock_d + 0.6 + 0.01, align=MIN
         )
         body = body - sock
+    return Part(body.wrapped)
 
-    # rail pockets on both faces of each leg
+
+def frame(p: Params = Params()) -> Part:
+    """Rectangular frame centred on (0,0), z 0..rt. Rails along Y at x=+-cx."""
+    L = p.cell_pitch - 0.4          # leave 0.4 mm between neighbouring frames
+    body = None
     for s in (-1, 1):
-        for side in (-1, 1):
-            d = p.pocket_depth
-            pocket = Pos(
-                s * p.leg_cx, side * (t / 2 - d / 2 + 0.005), p.rail_z
-            ) * Box(p.tenon_w + 2 * p.clr, d + 0.01, p.tenon_h + 2 * p.clr)
-            body = body - pocket
+        rail = Pos(s * p.cx, 0, 0) * Box(p.lw, L, p.rt, align=MIN)
+        body = rail if body is None else body + rail
+    tie_y = p.ld / 2 - 0.2          # half a leg top
+    for e in (-1, 1):
+        y = e * (p.rail_span / 2 + tie_y / 2)
+        body = body + Pos(0, y, 0) * Box(2 * p.contact_x + 0.2, tie_y, p.rt, align=MIN)
+    # notches around the shared pegs at the four corners
+    nd = p.peg_y / 2 + p.clr
+    for s in (-1, 1):
+        for e in (-1, 1):
+            notch = Pos(s * p.cx, e * (L / 2 - nd / 2 + 0.005), -0.01) * Box(
+                p.peg_x + 2 * p.clr, nd + 0.01, p.rt + 0.02, align=MIN
+            )
+            body = body - notch
+    # soften the edge the spool rolls on
+    edges = [
+        e
+        for e in body.edges().filter_by(Axis.Y)
+        if abs(e.center().Z - p.rt) < 0.01 and abs(abs(e.center().X) - p.contact_x) < 0.01
+    ]
+    if edges:
+        body = chamfer(edges, 1.5)
     return Part(body.wrapped)
 
 
-def rail(p: Params = Params()) -> Part:
-    """Straight support bar. Axis along Y, body between the upright faces,
-    one stepped tenon at each end. Origin: centre of the tenon axis."""
-    L = p.rail_span
-    body = Box(p.rail_bw, L, p.rail_bh)
-    for side in (-1, 1):
-        d = p.pocket_depth - 0.2  # stops 0.2 short of the pocket floor
-        tenon = Pos(0, side * (L / 2 + d / 2), 0) * Box(p.tenon_w, d, p.tenon_h)
-        body = body + tenon
-    # hollow channel in the underside (rail is printed upside-down, so no overhang)
-    chan_len = L - 2 * 6.0  # 6 mm solid at each end, at the tenon root
-    body = body - Pos(0, 0, -p.rail_bh / 2 + (p.rail_bh - 7.0) / 2 - 0.01) * Box(p.rail_bw - 8.0, chan_len, p.rail_bh - 7.0 + 0.02)
-    # round the top edges that touch the spool
-    top = body.faces().sort_by(Axis.Z)[-1]
-    body = chamfer(top.edges().filter_by(Axis.Y), 2.0)
+def base(p: Params = Params()) -> Part:
+    """Ground piece: wide flat plate, a block under each leg, a peg on each block."""
+    w = 2 * p.cx + p.lw + 2 * p.foot_ext
+    body = Box(w, p.ld, p.base_plate, align=MIN)
+    for s in (-1, 1):
+        blk = Pos(s * p.cx, 0, p.base_plate - 0.01) * Box(
+            p.lw, p.ld, p.base_top - p.base_plate + 0.01, align=MIN
+        )
+        peg = Pos(s * p.cx, 0, p.base_top) * Box(p.peg_x, p.peg_y, p.peg_h, align=MIN)
+        peg = chamfer(peg.faces().sort_by(Axis.Z)[-1].edges(), 1.0)
+        body = body + blk + peg
     return Part(body.wrapped)
 
 
-def foot(p: Params = Params()) -> Part:
-    """Base pad with a peg. The peg plugs into the leg's bottom socket."""
-    pad = Box(p.foot_w, p.foot_len, p.foot_h, align=MIN)
-    peg = Pos(0, 0, p.foot_h) * Box(p.peg_w, p.peg_t, p.peg_h, align=MIN)
-    res = pad + peg
-    return Part(res.wrapped)
+# ------------------------------------------------------------------------------
+# Assembly (preview, interference checks, counts)
+# ------------------------------------------------------------------------------
+def level_contact_z(p: Params, k: int) -> float:
+    return p.c0 + k * p.pitch
 
 
-# --------------------------------------------------------------------------
-# Assembly (for preview + interference checks)
-# --------------------------------------------------------------------------
-def assemble(cols: int = 2, rows: int = 2, p: Params = Params()) -> list[Part]:
-    items: list[Part] = []
-    u, r, f = upright(p), rail(p), foot(p)
+def assemble(cols: int = 3, rows: int = 2, p: Params = Params()) -> list[tuple[str, Part]]:
+    items: list[tuple[str, Part]] = []
+    u, f, b = upright(p), frame(p), base(p)
     for c in range(cols + 1):
         y = c * p.cell_pitch
-        for lvl in range(rows):
-            items.append(Pos(0, y, lvl * p.pitch) * u)
-        for s in (-1, 1):
-            items.append(Pos(s * p.leg_cx, y, -p.foot_h) * f)
+        items.append(("base", Pos(0, y, 0) * b))
+        for k in range(1, rows):
+            items.append(("upright", Pos(0, y, level_contact_z(p, k - 1)) * u))
     for c in range(cols):
         y = (c + 0.5) * p.cell_pitch
-        for lvl in range(rows):
-            for s in (-1, 1):
-                items.append(Pos(s * p.leg_cx, y, lvl * p.pitch + p.rail_z) * r)
+        for k in range(rows):
+            items.append(("frame", Pos(0, y, level_contact_z(p, k) - p.rt) * f))
     return items
 
 
+def part_counts(cols: int, rows: int) -> dict:
+    return {"base": cols + 1, "upright": (cols + 1) * (rows - 1), "frame": cols * rows}
+
+
 def spool_clearances(p: Params = Params()) -> dict:
-    """Geometry sanity numbers for the V-cradle."""
     R = p.spool_od / 2
     drop = sqrt(R**2 - p.contact_x**2)
-    contact_z = p.rail_z + p.rail_bh / 2
-    centre = contact_z + drop
+    centre = p.c0 + drop
     return {
-        "spool_centre_z": centre,
-        "spool_bottom_z": centre - R,
-        "spool_top_z": centre + R,
-        "next_spool_bottom_z": centre - R + p.pitch,
-        "gap_to_next_spool": (centre - R + p.pitch) - (centre + R),
-        "cradle_half_angle_deg": degrees(asin(p.contact_x / R)),
-        "print_footprint_upright_mm": (2 * (p.leg_cx + p.leg_w / 2), p.pitch),
+        "spool_bottom_above_floor": centre - R,
+        "gap_to_next_spool": p.pitch - 2 * R,
+        "cradle_half_angle_deg": round(degrees(asin(p.contact_x / R)), 1),
+        "upright_print_mm": (p.h_u + p.peg_h, 2 * p.cx + p.lw, p.ld),
+        "base_print_mm": (2 * p.cx + p.lw + 2 * p.foot_ext, p.ld, p.base_top + p.peg_h),
+        "frame_print_mm": (2 * (p.cx + p.lw / 2), p.cell_pitch, p.rt),
     }
 
 
 def export_all(out: Path, p: Params = Params()) -> None:
     out.mkdir(exist_ok=True)
-    # print orientation: upright lies flat (Y -> Z); rail lies on its side
-    u = Rot(X=90) * upright(p)
-    u = Pos(0, 0, -u.bounding_box().min.Z) * u
-    r = Rot(Z=90) * (Rot(X=180) * rail(p))  # upside-down so the hollow channel opens upward; long axis along X
-    r = Pos(0, 0, -r.bounding_box().min.Z) * r
-    f = foot(p)
-    for name, part in (("upright", u), ("rail", r), ("foot", f)):
+    for old in out.glob("*"):
+        if old.suffix in (".stl", ".step"):
+            old.unlink()
+    u = Rot(Z=90) * (Rot(X=90) * upright(p))   # lie flat, long axis along bed X (250 mm)
+    parts = {
+        "upright": u,
+        "frame": frame(p),
+        "base": base(p),
+    }
+    for name, part in parts.items():
+        part = Pos(0, 0, -part.bounding_box().min.Z) * part
         export_stl(part, str(out / f"{name}.stl"))
         export_step(part, str(out / f"{name}.step"))
 
 
 if __name__ == "__main__":
-    here = Path(__file__).parent
-    export_all(here / "out")
+    export_all(Path(__file__).parent / "out")
     print(spool_clearances())
