@@ -33,7 +33,7 @@ for c in range(cols):
 def vol_overlap(a, b):
     if not a.bounds[0].__lt__(b.bounds[1]).all() or not b.bounds[0].__lt__(a.bounds[1]).all(): return 0
     try: return trimesh.boolean.intersection([a, b], engine="manifold").volume
-    except Exception as e: return -1
+    except Exception as e: raise
 bad = []
 for (ka, a), (kb, b) in itertools.combinations(items, 2):
     v = vol_overlap(a, b)

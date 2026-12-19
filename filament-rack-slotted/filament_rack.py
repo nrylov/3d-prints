@@ -20,7 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import asin, degrees, sqrt
 from pathlib import Path
-from build123d import Align, Axis, Box, Part, Pos, Rot, chamfer, export_step, export_stl, fillet
+from build123d import (Align, Axis, Box, BuildPart, BuildSketch, Part, Plane, Polygon, Pos, Rot,
+                       chamfer, export_step, export_stl, extrude, fillet)
 
 MIN = (Align.CENTER, Align.CENTER, Align.MIN)
 
@@ -40,13 +41,25 @@ class Params:
     ds: float = 9.0             # slot depth (each of top and bottom)
     hb: float = 24.0            # rail blade height
     bar_h: float = 10.0         # upright bottom bar height
-    base_h: float = 12.0        # base plate height  (= rail junction height)
+    base_h: float = 20.0        # base plate height  (= rail junction height)
     foot_ext: float = 20.0      # base overhang past the legs
     win_w: float = 8.0          # leg lightening window width
     win_len: float = 40.0
     win_rib: float = 14.0
     win_margin: float = 26.0
     rib_r: float = 1.5          # corner radius
+    # snap latches between stacked pieces (flex in the plate plane)
+    arm_gap: float = 1.0        # slit between arm and leg
+    arm_t: float = 3.5          # arm thickness
+    arm_root: float = 18.0      # arm root this far below the junction plane
+    arm_top: float = 13.5       # arm tip this far above the junction plane
+    barb_z: float = 9.0         # barb underside above the junction plane
+    barb_h: float = 3.5
+    barb_p: float = 1.5         # how far the barb sticks past the leg face
+    barb_tip: float = 1.0
+    notch_d: float = 1.7
+    notch_z0: float = 8.8
+    notch_z1: float = 13.0
 
     @property
     def xc(self): return self.contact_x + self.tr / 2
@@ -71,6 +84,33 @@ def _round(body, p, axis):
         return body
 
 
+
+def _barb(p: Params, s: int, zj: float) -> Part:
+    xf = p.xc + p.lw / 2                 # leg outer face (positive side)
+    xo = xf + p.arm_gap                  # arm inner face
+    xt = xf - p.barb_p                   # barb tip
+    zb = zj + p.barb_z
+    pts = [(xo, zb), (xt, zb), (xt, zb + p.barb_tip), (xo, zb + p.barb_h)]
+    pts = [(s * x, z) for x, z in pts]
+    with BuildPart() as bp:
+        with BuildSketch(Plane.XZ):
+            Polygon(*pts, align=None)
+        extrude(amount=p.tu / 2, both=True)
+    return Part(bp.part.wrapped)
+
+
+def _arm(p: Params, s: int, zj: float) -> Part:
+    """Flexible latch arm rising past the junction plane zj on the outside of a leg."""
+    xf = p.xc + p.lw / 2
+    xo = xf + p.arm_gap
+    z0, z1 = zj - p.arm_root, zj + p.arm_top
+    col = Pos(s * (xo + p.arm_t / 2), 0, z0) * Box(p.arm_t, p.tu, z1 - z0, align=MIN)
+    # bridge from the leg face across the slit at the root (3 mm tall)
+    bw = p.arm_gap + p.arm_t + 0.02
+    bridge = Pos(s * (xf - 0.01 + bw / 2), 0, z0) * Box(bw, p.tu, 3.0, align=MIN)
+    return Part((col + bridge + _barb(p, s, zj)).wrapped)
+
+
 def upright(p: Params = Params()) -> Part:
     """XZ plane, thickness along y centred on 0, z = 0..pitch."""
     H = p.pitch
@@ -82,6 +122,11 @@ def upright(p: Params = Params()) -> Part:
     for s in (-1, 1):
         body = body - Pos(s * p.xc, 0, H - p.ds) * Box(p.slot_w, p.tu + 2, p.ds + 1, align=MIN)
         body = body - Pos(s * p.xc, 0, -1) * Box(p.slot_w, p.tu + 2, p.ds + 1, align=MIN)
+    for s_ in (-1, 1):
+        body = body + _arm(p, s_, H)
+        xf = p.xc + p.lw / 2
+        body = body - Pos(s_ * (xf - p.notch_d / 2 + 0.005), 0, p.notch_z0) * Box(
+            p.notch_d + 0.01, p.tu + 2, p.notch_z1 - p.notch_z0, align=MIN)
     n = int((H - 2 * p.win_margin + p.win_rib) // (p.win_len + p.win_rib))
     used = n * p.win_len + (n - 1) * p.win_rib
     z = (H - used) / 2
@@ -120,6 +165,17 @@ def base(p: Params = Params()) -> Part:
     body = Box(w, p.tu, p.base_h, align=MIN)
     for s in (-1, 1):
         body = body - Pos(s * p.xc, 0, p.base_h - p.ds) * Box(p.slot_w, p.tu + 2, p.ds + 1, align=MIN)
+    # latch arms: cut a slit on each side of the arm column and let the column rise
+    xf = p.xc + p.lw / 2
+    root = p.base_h - 10.0
+    for s in (-1, 1):
+        for x0 in (xf, xf + p.arm_gap + p.arm_t):
+            body = body - Pos(s * (x0 + p.arm_gap / 2), 0, root) * Box(
+                p.arm_gap, p.tu + 2, p.base_h - root + 1, align=MIN)
+        xo = xf + p.arm_gap
+        ext = Pos(s * (xo + p.arm_t / 2), 0, p.base_h - 0.01) * Box(
+            p.arm_t, p.tu, p.arm_top + 0.01, align=MIN)
+        body = body + ext + _barb(p, s, p.base_h)
     return Part(_round(body, p, Axis.Y).wrapped)
 
 
